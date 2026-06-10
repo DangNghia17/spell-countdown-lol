@@ -1,130 +1,401 @@
-document.addEventListener("DOMContentLoaded", function () {
-    // Get all image-select elements
-    const imageSelects = document.querySelectorAll('.image-select');
-    const startButtons = document.querySelectorAll('.start-button');
-    const resetButtons = document.querySelectorAll('.reset-button');
-    const countdownDisplays = document.querySelectorAll('.countdown-display');
-    const container = document.querySelector('.alerts-container'); // Đảm bảo rằng bạn đã khai báo biến container và định nghĩa nó
+(function () {
+    'use strict';
 
-    let isCountdownFinished = false;
-    let countdownIntervals = new Array(startButtons.length);
+    const COOLDOWNS = {
+        'images/flash.png': 300,
+        'images/Barrier_HD.png': 180,
+        'images/Teleport_HD.png': 360,
+        'images/exhaust.png': 210,
+        'images/ghost.png': 210,
+        'images/heal.png': 240,
+        'images/ignite.png': 180,
+        'images/smite.png': 77,
+        'images/thanh-tay.png': 210,
+        'images/dragon.png': 300,
+        'images/Rift_Herald_Render.png': 360,
+        'images/baron.png': 360,
+        'images/flash_sp.png': 255
+    };
 
-    const ALERT_HEIGHT = 70; // Độ cao của mỗi alert
+    const SUMMONER_SPELLS = [
+        { value: 'images/flash.png', label: 'Tốc biến' },
+        { value: 'images/Barrier_HD.png', label: 'Lá chắn' },
+        { value: 'images/Teleport_HD.png', label: 'Dịch chuyển' },
+        { value: 'images/exhaust.png', label: 'Kiệt sức' },
+        { value: 'images/ghost.png', label: 'Tăng tốc' },
+        { value: 'images/heal.png', label: 'Hồi máu' },
+        { value: 'images/ignite.png', label: 'Thiêu đốt' },
+        { value: 'images/smite.png', label: 'Trừng phạt' },
+        { value: 'images/thanh-tay.png', label: 'Thanh tẩy' }
+    ];
 
-    function showAlert(message, laneName) {
-        const alertElement = document.createElement('div');
-        alertElement.classList.add('alert', 'alert-warning', 'position-absolute', 'end-0', 'mt-3', 'd-flex', 'justify-content-between', 'align-items-center', 'pl-2');
+    const OBJECTIVES = [
+        { value: 'images/dragon.png', label: 'Rồng' },
+        { value: 'images/baron.png', label: 'Baron Nashor' },
+        { value: 'images/Rift_Herald_Render.png', label: 'Sử giả' }
+    ];
 
-        const messageElement = document.createElement('h5');
-        messageElement.style.color = 'black';
-        messageElement.textContent = `${laneName} - ${message}`;
-        alertElement.appendChild(messageElement);
+    const SPELLBOOK_FLASH = [
+        { value: 'images/flash_sp.png', label: 'Tốc biến (Sách phép)' }
+    ];
 
-        const closeButton = document.createElement('button');
-        closeButton.classList.add('btn-close');
-        closeButton.addEventListener('click', () => {
-            container.removeChild(alertElement);
-            updateAlertPositions(); // Gọi hàm để cập nhật vị trí của các alert
-        });
-        alertElement.appendChild(closeButton);
-
-        container.appendChild(alertElement);
-        updateAlertPositions(); // Gọi hàm để cập nhật vị trí của các alert
-    }
-
-    function updateAlertPositions() {
-        const alerts = container.querySelectorAll('.alert');
-        let top = 0;
-
-        for (const alert of alerts) {
-            alert.style.top = `${top}px`;
-            top += ALERT_HEIGHT;
+    const LANES = [
+        {
+            id: 'mid',
+            name: 'Mid Lane',
+            icon: 'images/lanes/mid.png',
+            spells: SUMMONER_SPELLS,
+            defaults: ['images/flash.png', 'images/ignite.png']
+        },
+        {
+            id: 'bot',
+            name: 'Bot Lane',
+            icon: 'images/lanes/bot.png',
+            spells: SUMMONER_SPELLS,
+            defaults: ['images/flash.png', 'images/heal.png']
+        },
+        {
+            id: 'top',
+            name: 'Top Lane',
+            icon: 'images/lanes/top.png',
+            spells: SUMMONER_SPELLS,
+            defaults: ['images/flash.png', 'images/Teleport_HD.png']
+        },
+        {
+            id: 'support',
+            name: 'Support',
+            icon: 'images/lanes/support.png',
+            spells: SUMMONER_SPELLS,
+            defaults: ['images/flash.png', 'images/exhaust.png']
+        },
+        {
+            id: 'jungle',
+            name: 'Jungle',
+            icon: 'images/lanes/jungle.png',
+            spells: SUMMONER_SPELLS,
+            defaults: ['images/flash.png', 'images/smite.png']
+        },
+        {
+            id: 'objectives',
+            name: 'Mục tiêu',
+            icon: 'images/dragon_icon.png',
+            spells: OBJECTIVES,
+            defaults: ['images/dragon.png', 'images/Rift_Herald_Render.png', 'images/flash_sp.png'],
+            spellLists: [OBJECTIVES, OBJECTIVES, SPELLBOOK_FLASH]
         }
+    ];
+
+    const WARNING_THRESHOLD = 20;
+    const RING_RADIUS = 24;
+    const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+    let soundEnabled = true;
+    let alertSound = null;
+    const timers = [];
+
+    function formatTime(seconds) {
+        const m = Math.floor(seconds / 60);
+        const s = seconds % 60;
+        return m + ':' + String(s).padStart(2, '0');
     }
 
-    function playSound() {
-        sound = new Howl({
-            src: ['sound/analog-timer.mp3'] // Thay đổi đường dẫn đến file âm thanh của bạn
+    function getCooldown(spellPath) {
+        return COOLDOWNS[spellPath] || 0;
+    }
+
+    function playAlertSound() {
+        if (!soundEnabled) return;
+        if (!alertSound) {
+            alertSound = new Howl({ src: ['sound/analog-timer.mp3'], volume: 0.6 });
+        }
+        alertSound.play();
+    }
+
+    function showAlert(message, laneName, type) {
+        const container = document.getElementById('alerts-container');
+        const toast = document.createElement('div');
+        toast.className = 'alert-toast alert-' + (type || 'warning');
+
+        const msg = document.createElement('p');
+        msg.className = 'alert-toast-message';
+        msg.innerHTML = '<strong>' + laneName + '</strong> — ' + message;
+
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'alert-toast-close';
+        closeBtn.setAttribute('aria-label', 'Đóng thông báo');
+        closeBtn.textContent = '×';
+        closeBtn.addEventListener('click', function () {
+            toast.remove();
         });
 
-        sound.play();
+        toast.appendChild(msg);
+        toast.appendChild(closeBtn);
+        container.appendChild(toast);
+
+        setTimeout(function () {
+            if (toast.parentNode) toast.remove();
+        }, 8000);
     }
 
-// Sử dụng showAlert trong hàm startCountdown
-    function startCountdown(index) {
-        const selectedValue = imageSelects[index].value;
-        const selectedLaneName = imageSelects[index].selectedOptions[0].text; // Lấy tên của lane
-        let timeLeft = valueToTimeLeft[selectedValue];
+    function buildSpellOptions(spells, selected) {
+        return spells.map(function (spell) {
+            const opt = document.createElement('option');
+            opt.value = spell.value;
+            opt.textContent = spell.label;
+            if (spell.value === selected) opt.selected = true;
+            return opt;
+        });
+    }
 
-        countdownDisplays[index].textContent = timeLeft;
-        isCountdownFinished = false;
+    function createProgressRing() {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'progress-ring');
+        svg.setAttribute('viewBox', '0 0 56 56');
 
-        function update() {
-            if (timeLeft === 0) {
-                countdownDisplays[index].textContent = 'Đã hồi!';
-                if (!isCountdownFinished) {
-                    showAlert('Đã hồi', selectedLaneName); // Sử dụng showAlert với thông tin của lane
-                    isCountdownFinished = true;
+        const bg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        bg.setAttribute('class', 'progress-ring-bg');
+        bg.setAttribute('cx', '28');
+        bg.setAttribute('cy', '28');
+        bg.setAttribute('r', String(RING_RADIUS));
+
+        const fill = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        fill.setAttribute('class', 'progress-ring-fill');
+        fill.setAttribute('cx', '28');
+        fill.setAttribute('cy', '28');
+        fill.setAttribute('r', String(RING_RADIUS));
+        fill.setAttribute('stroke-dasharray', String(RING_CIRCUMFERENCE));
+        fill.setAttribute('stroke-dashoffset', '0');
+
+        svg.appendChild(bg);
+        svg.appendChild(fill);
+        return { svg: svg, fill: fill };
+    }
+
+    function updateProgressRing(fillEl, timeLeft, total) {
+        const ratio = total > 0 ? timeLeft / total : 0;
+        fillEl.setAttribute('stroke-dashoffset', String(RING_CIRCUMFERENCE * (1 - ratio)));
+    }
+
+    function createTimerRow(lane, defaultSpell, spellList) {
+        const spells = spellList || lane.spells;
+        const row = document.createElement('div');
+        row.className = 'timer-row';
+
+        const iconWrap = document.createElement('div');
+        iconWrap.className = 'timer-icon-wrap';
+        const ring = createProgressRing();
+        iconWrap.appendChild(ring.svg);
+
+        const icon = document.createElement('img');
+        icon.className = 'timer-icon selected-image';
+        icon.src = defaultSpell;
+        icon.alt = '';
+        iconWrap.appendChild(icon);
+
+        const body = document.createElement('div');
+        body.className = 'timer-body';
+
+        const select = document.createElement('select');
+        select.className = 'spell-select image-select';
+        buildSpellOptions(spells, defaultSpell).forEach(function (opt) {
+            select.appendChild(opt);
+        });
+
+        const meta = document.createElement('div');
+        meta.className = 'timer-meta';
+
+        const label = document.createElement('span');
+        label.className = 'cooldown-label';
+        label.textContent = 'Cooldown';
+
+        const display = document.createElement('span');
+        display.className = 'countdown-display is-hidden';
+        display.textContent = formatTime(getCooldown(defaultSpell));
+
+        meta.appendChild(label);
+        meta.appendChild(display);
+        body.appendChild(select);
+        body.appendChild(meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'timer-actions';
+
+        const startBtn = document.createElement('button');
+        startBtn.type = 'button';
+        startBtn.className = 'btn-timer btn-start start-button';
+        startBtn.textContent = 'Bắt đầu';
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn-timer btn-reset reset-button';
+        resetBtn.textContent = 'Reset';
+
+        actions.appendChild(startBtn);
+        actions.appendChild(resetBtn);
+
+        row.appendChild(iconWrap);
+        row.appendChild(body);
+        row.appendChild(actions);
+
+        const state = {
+            row: row,
+            select: select,
+            display: display,
+            startBtn: startBtn,
+            resetBtn: resetBtn,
+            ringFill: ring.fill,
+            laneName: lane.name,
+            intervalId: null,
+            timeLeft: 0,
+            total: 0,
+            warned: false,
+            finished: false
+        };
+
+        select.addEventListener('change', function () {
+            if (state.intervalId) return;
+            icon.src = select.value;
+            display.textContent = formatTime(getCooldown(select.value));
+        });
+
+        startBtn.addEventListener('click', function () {
+            startCountdown(state);
+        });
+
+        resetBtn.addEventListener('click', function () {
+            resetCountdown(state);
+        });
+
+        timers.push(state);
+        return row;
+    }
+
+    function startCountdown(state) {
+        resetCountdown(state, true);
+
+        const spell = state.select.value;
+        state.total = getCooldown(spell);
+        state.timeLeft = state.total;
+        state.warned = false;
+        state.finished = false;
+
+        state.select.disabled = true;
+        state.startBtn.classList.add('is-hidden');
+        state.resetBtn.classList.add('is-visible');
+        state.display.classList.remove('is-hidden');
+        state.row.classList.add('is-running');
+        state.row.classList.remove('is-ready', 'is-warning');
+
+        state.display.textContent = formatTime(state.timeLeft);
+        updateProgressRing(state.ringFill, state.timeLeft, state.total);
+
+        function tick() {
+            if (state.timeLeft <= 0) {
+                state.display.textContent = 'Sẵn sàng!';
+                state.row.classList.remove('is-running', 'is-warning');
+                state.row.classList.add('is-ready');
+                updateProgressRing(state.ringFill, 0, state.total);
+                if (!state.finished) {
+                    showAlert('Đã hồi chiêu!', state.laneName, 'ready');
+                    playAlertSound();
+                    state.finished = true;
                 }
                 return;
             }
 
-            if (timeLeft <= 20 && !isCountdownFinished) {
-                showAlert(`Sắp hồi spell`, selectedLaneName); // Sử dụng showAlert với thông tin của lane
-                playSound();
-                isCountdownFinished = true;
+            if (state.timeLeft <= WARNING_THRESHOLD && !state.warned) {
+                state.row.classList.add('is-warning');
+                showAlert('Sắp hồi — còn ' + state.timeLeft + 's', state.laneName, 'warning');
+                playAlertSound();
+                state.warned = true;
             }
 
-            countdownDisplays[index].textContent = timeLeft;
-            timeLeft--;
-
-            countdownIntervals[index] = setTimeout(update, 1000);
+            state.display.textContent = formatTime(state.timeLeft);
+            updateProgressRing(state.ringFill, state.timeLeft, state.total);
+            state.timeLeft--;
+            state.intervalId = setTimeout(tick, 1000);
         }
 
-        update();
-        startButtons[index].style.display = 'none';
-        resetButtons[index].style.display = 'inline';
-        countdownDisplays[index].style.display = 'inline';
+        tick();
     }
 
-    function resetCountdown(index) {
-        clearTimeout(countdownIntervals[index]);
-        countdownDisplays[index].textContent = '0';
-        startButtons[index].style.display = 'inline';
-        resetButtons[index].style.display = 'none';
-        countdownDisplays[index].style.display = 'none';
+    function resetCountdown(state, silent) {
+        if (state.intervalId) {
+            clearTimeout(state.intervalId);
+            state.intervalId = null;
+        }
+
+        state.select.disabled = false;
+        state.startBtn.classList.remove('is-hidden');
+        state.resetBtn.classList.remove('is-visible');
+        state.display.classList.add('is-hidden');
+        state.row.classList.remove('is-running', 'is-ready', 'is-warning');
+        state.warned = false;
+        state.finished = false;
+        updateProgressRing(state.ringFill, 0, state.total || getCooldown(state.select.value));
+
+        if (!silent) {
+            state.display.textContent = formatTime(getCooldown(state.select.value));
+        }
     }
 
-    // Add change event listeners to all image-select elements
-    imageSelects.forEach((imageSelect, index) => {
-        imageSelect.addEventListener('change', function () {
-            const selectedValue = this.value;
+    function renderLanes() {
+        const grid = document.getElementById('lanes-grid');
 
-            // Log the selected value and corresponding timeLeft
-            console.log('Selected Value:', selectedValue);
-            console.log('Time Left:', valueToTimeLeft[selectedValue]);
+        LANES.forEach(function (lane) {
+            const card = document.createElement('article');
+            card.className = 'lane-card';
+            card.setAttribute('data-lane', lane.id);
 
-            // Change the src of the selected-image
-            const selectedImage = this.parentElement.querySelector('.selected-image');
-            selectedImage.src = selectedValue;
+            const header = document.createElement('div');
+            header.className = 'lane-card-header';
 
-            // Update countdown-display content
-            countdownDisplays[index].textContent = valueToTimeLeft[selectedValue];
+            const laneIcon = document.createElement('img');
+            laneIcon.className = 'lane-icon';
+            laneIcon.src = lane.icon;
+            laneIcon.alt = '';
+
+            const laneTitle = document.createElement('h2');
+            laneTitle.className = 'lane-name';
+            laneTitle.textContent = lane.name;
+
+            header.appendChild(laneIcon);
+            header.appendChild(laneTitle);
+
+            const timersEl = document.createElement('div');
+            timersEl.className = 'lane-timers';
+
+            lane.defaults.forEach(function (defaultSpell, i) {
+                const spellList = lane.spellLists ? lane.spellLists[i] : null;
+                timersEl.appendChild(createTimerRow(lane, defaultSpell, spellList));
+            });
+
+            card.appendChild(header);
+            card.appendChild(timersEl);
+            grid.appendChild(card);
         });
-    });
+    }
 
-    // Add click event listeners to all start-button elements
-    startButtons.forEach((startButton, index) => {
-        startButton.addEventListener('click', function () {
-            startCountdown(index);
+    function bindGlobalControls() {
+        const soundToggle = document.getElementById('sound-toggle');
+        const resetAll = document.getElementById('reset-all');
+
+        soundToggle.addEventListener('click', function () {
+            soundEnabled = !soundEnabled;
+            soundToggle.setAttribute('aria-pressed', String(soundEnabled));
+            soundToggle.querySelector('.control-icon').textContent = soundEnabled ? '🔊' : '🔇';
         });
-    });
 
-    // Add click event listeners to all reset-button elements
-    resetButtons.forEach((resetButton, index) => {
-        resetButton.addEventListener('click', function () {
-            resetCountdown(index);
+        resetAll.addEventListener('click', function () {
+            timers.forEach(function (state) {
+                resetCountdown(state);
+            });
+            document.getElementById('alerts-container').innerHTML = '';
         });
-    });
+    }
 
-});
+    document.addEventListener('DOMContentLoaded', function () {
+        renderLanes();
+        bindGlobalControls();
+    });
+})();
